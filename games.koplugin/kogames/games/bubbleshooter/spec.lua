@@ -98,4 +98,15 @@ return function(t)
         g = require("kogames.registry").launch(H.host, require("kogames.games.bubbleshooter.main"), nil)
         assert(g.state().score == snap and cur)
     end)
+
+    test("bubbleshooter: landing snaps to neighbour of hit, not distant empty", function()
+        local s = blank()
+        -- 左侧一颗，右侧一团；朝右打只能贴在右团邻格，不能瞬移到左侧
+        put(s, 0, 0, 1)
+        put(s, 0, 6, 2) put(s, 0, 7, 2)
+        put(s, 1, 5, 2) put(s, 1, 6, 2)
+        local t = C.trace(s, 60)
+        assert(t and t.c >= 4, "expected right-side attach, got " .. tostring(t and t.c))
+        assert(not (t.r == 0 and t.c <= 1), "must not teleport to left island")
+    end)
 end

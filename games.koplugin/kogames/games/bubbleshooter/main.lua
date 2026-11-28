@@ -92,6 +92,7 @@ function Core.angleTo(x, y)
 end
 
 --- 模拟飞行：返回 { r=, c=, path={ {x,y}... } }（r、c 从 0 起），path 含起点、每次反弹点与停点。
+--- 落点必须是「撞到的泡泡」的空邻格，或顶行空格（顶棚）；禁止按全局最近空格瞬移。
 function Core.trace(s, angle)
     local a = math.rad(Core.clampAngle(angle))
     local vx, vy = math.sin(a), -math.cos(a)
@@ -102,41 +103,41 @@ function Core.trace(s, angle)
         for c = 0, ncols(s, r) - 1 do
             if s.board[idx(r, c)] ~= 0 then
                 local cx, cy = Core.cellXY(s, r, c)
-                occ[#occ + 1] = { cx, cy }
+                occ[#occ + 1] = { r = r, c = c, x = cx, y = cy }
             end
         end
     end
     local lim = (D * 0.9) ^ 2
+    local hit, ceiling = nil, false
     for _ = 1, 4000 do
         x, y = x + vx, y + vy
         if x < R then x, vx = 2 * R - x, -vx path[#path + 1] = { R, y }
         elseif x > W - R then x, vx = 2 * (W - R) - x, -vx path[#path + 1] = { W - R, y } end
-        if y <= R then break end
-        local hit = false
+        if y <= R then ceiling = true break end
         for _, o in ipairs(occ) do
-            local dx, dy = o[1] - x, o[2] - y
-            if dx * dx + dy * dy < lim then hit = true break end
+            local dx, dy = o.x - x, o.y - y
+            if dx * dx + dy * dy < lim then hit = o break end
         end
         if hit then break end
     end
     path[#path + 1] = { x, y }
+    local cand = {}
+    local function consider(r, c)
+        if s.board[idx(r, c)] ~= 0 then return end
+        local key = r * COLS + c
+        if cand[key] then return end
+        cand[key] = { r, c }
+    end
+    if ceiling then
+        for c = 0, ncols(s, 0) - 1 do consider(0, c) end
+    elseif hit then
+        for _, n in ipairs(Core.neighbors(s, hit.r, hit.c)) do consider(n[1], n[2]) end
+    end
     local best, br, bc = nil, nil, nil
-    for r = 0, ROWS - 1 do
-        for c = 0, ncols(s, r) - 1 do
-            if s.board[idx(r, c)] == 0 then
-                local ok = r == 0
-                if not ok then
-                    for _, n in ipairs(Core.neighbors(s, r, c)) do
-                        if s.board[idx(n[1], n[2])] ~= 0 then ok = true break end
-                    end
-                end
-                if ok then
-                    local cx, cy = Core.cellXY(s, r, c)
-                    local d2 = (cx - x) ^ 2 + (cy - y) ^ 2
-                    if not best or d2 < best then best, br, bc = d2, r, c end
-                end
-            end
-        end
+    for _, cell in pairs(cand) do
+        local cx, cy = Core.cellXY(s, cell[1], cell[2])
+        local d2 = (cx - x) ^ 2 + (cy - y) ^ 2
+        if not best or d2 < best then best, br, bc = d2, cell[1], cell[2] end
     end
     if not br then return nil end
     local cx, cy = Core.cellXY(s, br, bc)
@@ -242,16 +243,16 @@ local function bubble(d, x, y, k, size)
 end
 
 local M = { id = "bubbleshooter", title = T("泡泡龙"), icon = "bubble_chart", tier = "B", desc = T("经典泡泡龙：瞄准发射，三个同色相连即消除"), core = Core,
-    help = T("目标：消除全部泡泡过关，别让泡泡越过底部的死线。\n点画面任意位置会朝那里立即发射。虚线是飞行路径，碰到左右墙会反弹。\n泡泡停在最近的蜂窝格，同色 3 个以上相连就消除；消除后不再与顶部相连的泡泡会一起掉落，得分更高。\n连续几发没有消除，整体会下压一行（画面会显示还剩几发）。点左下角的「下一个」泡泡交换当前与下一个。\n每过一关颜色和行数会增加，不同颜色用不同的图案区分：实心、空心、浅灰、深灰、同心圆。") }
+    help = T("目标：消除全部泡泡过关，别让泡泡越过底部的死线。\n点画面任意位置会朝那里立即发射。虚线是上一发的飞行路径（落点环标出停靠格），碰到左右墙会反弹。\n泡泡停在撞到的那颗旁的空格；同色 3 个以上相连就消除；悬空的一起掉落。\n连续几发没有消除，整体会下压一行（画面显示还剩几发）。点左下角「下一个」泡泡可交换当前与下一个。\n每过一关颜色和行数会增加。") }
 
 function M.new(ctx)
     local self = {}
-    local s, last
+    local s, last, flight
 
     local function persist() ctx:save({ state = s }) end
 
     local function fresh(mode)
-        s, last = Core.fresh(ctx.rng, mode or (s and s.mode) or "normal"), nil
+        s, last, flight = Core.fresh(ctx.rng, mode or (s and s.mode) or "normal"), nil, nil
         persist()
         self.render()
     end
@@ -260,10 +261,11 @@ function M.new(ctx)
         if Core.over(s) then return end
         local res = Core.fire(s, ctx.rng, angle or s.aim)
         if not res then return end
+        flight = res
         if res.cleared then
             Core.nextLevel(s, ctx.rng)
             ctx:record("score_" .. s.mode, s.score)
-            last = T("过关！进入第 %d 关", s.level)
+            last, flight = T("过关！进入第 %d 关", s.level), nil
         elseif res.popped > 0 then
             last = T("消除 %d 个，掉落 %d 个", res.popped, res.fell)
         elseif res.descended then
@@ -272,7 +274,7 @@ function M.new(ctx)
             last = nil
         end
         if Core.over(s) then
-            last = nil
+            last, flight = nil, nil
             if ctx:record("score_" .. s.mode, s.score) then ctx:notify(T("新纪录：%d", s.score)) end
         end
         persist()
@@ -300,7 +302,8 @@ function M.new(ctx)
         local buttons = {}
         if last and not over then buttons[1] = { label = last } end
         buttons[#buttons + 1] = { { menu = true, text = T("新游戏"), callback = function() fresh() end } }
-        local path = (not over) and Core.trace(s, s.aim) or nil
+        -- 只画上一发的真实轨迹，不用旧 aim 预瞄（点哪射哪，预瞄环会骗人）
+        local path = (not over) and flight or nil
         ctx:render({
             title = T("泡泡龙"),
             status = status,
@@ -359,8 +362,14 @@ function M.new(ctx)
     function self.start()
         local saved = ctx:load()
         local st = saved and saved.state
-        if st and st.board and #st.board == ROWS * COLS and st.cur and st.nxt and st.par and st.level then
+        if st and st.board and #st.board == ROWS * COLS and st.cur and st.nxt and st.par ~= nil and st.level then
             s = st
+            if not s.misses then s.misses = 0 end
+            if not s.period or not s.colors then
+                local m = modeOf(s.mode or "normal")
+                s.period = s.period or m.period
+                s.colors = s.colors or levelColors(m, s.level or 1)
+            end
             self.render()
         else
             fresh("normal")
