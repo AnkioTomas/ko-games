@@ -213,14 +213,39 @@ function Board:init()
     self.texts = {}
 end
 
-function Board:text(str, size, color)
-    local key = str .. "|" .. size .. "|" .. color
-    local w = self.texts[key]
+-- 按字号/颜色复用同一个 TextWidget，paint 前 setText。
+-- 绝不能把「字符串」写进缓存键：实时游戏分数每拍变，会一夜堆出上万个原生 shaping 对象。
+local function reusedText(cache, str, size, color)
+    local key = size .. "|" .. (color or "black")
+    local w = cache[key]
     if not w then
-        w = TextWidget:new{ text = str, face = Font:getFace("cfont", size), fgcolor = TEXT_COLORS[color] or TEXT_COLORS.black, bold = true }
-        self.texts[key] = w
+        w = TextWidget:new{
+            text = str,
+            face = Font:getFace("cfont", size),
+            fgcolor = TEXT_COLORS[color] or TEXT_COLORS.black,
+            bold = true,
+        }
+        cache[key] = w
+    elseif w.text ~= str then
+        w:setText(str)
     end
     return w
+end
+
+local function freeTexts(cache)
+    if not cache then return end
+    for k, w in pairs(cache) do
+        if type(w) == "table" and w.free then pcall(function() w:free() end) end
+        cache[k] = nil
+    end
+end
+
+function Board:text(str, size, color)
+    return reusedText(self.texts, str, size, color)
+end
+
+function Board:free()
+    freeTexts(self.texts)
 end
 
 function Board:paintTo(bb, x, y)
@@ -394,6 +419,10 @@ function Canvas:init()
     self.texts = {}
 end
 
+function Canvas:free()
+    freeTexts(self.texts)
+end
+
 function Canvas:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
     local k = self.k
@@ -422,12 +451,7 @@ function Canvas:paintTo(bb, x, y)
     end
     function d.text(s, tx, ty, size, c)
         local sz = math.max(6, R(size))
-        local key = s .. "|" .. sz .. "|" .. tostring(c)
-        local w = self.texts[key]
-        if not w then
-            w = TextWidget:new{ text = s, face = Font:getFace("cfont", sz), fgcolor = TEXT_COLORS[c] or TEXT_COLORS.black, bold = true }
-            self.texts[key] = w
-        end
+        local w = reusedText(self.texts, s, sz, c)
         local ws = w:getSize()
         w:paintTo(bb, x + R(tx) - math.floor(ws.w / 2), y + R(ty) - math.floor(ws.h / 2))
     end
@@ -710,7 +734,10 @@ function GameScreen:tryUpdate(view)
     self.cv.assets = view.assets
     local region = self.cv.dimen:copy()
     if self.status_box and view.status then
+        local old = self.status_box[1]
         self.status_box[1] = self.kit.line("body", view.status, self.inner)
+        -- 状态行每拍重建时要释放旧 TextWidget，否则 xtext shaping 留在原生堆里
+        if old and old.free then pcall(function() old:free() end) end
         region = region:combine(self.status_box.dimen)
     end
     UIManager:setDirty(self, "fast", region)
@@ -865,8 +892,19 @@ end
 
 function GameScreen:onBackKG() return self:goBack() end
 
+function GameScreen:releaseTexts()
+    if self.cv and self.cv.free then self.cv:free() end
+    if self.board and self.board.free then self.board:free() end
+end
+
+-- UIManager:close 走这里；全屏重建换 widget 时也会，避免 TextWidget 原生资源挂到旧屏上
+function GameScreen:onCloseWidget()
+    self:releaseTexts()
+end
+
 function GameScreen:onClose()
     self._alive = false
+    self:releaseTexts()
     UIManager:close(self, "ui") -- 整屏刷新，回到下层时不留残影
     if self.on_close then self.on_close() end
     return true
