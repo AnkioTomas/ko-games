@@ -41,7 +41,12 @@ local function buildShelf(menu)
     local function go(fn)
         return function()
             if menu.close_callback then menu.close_callback() end
-            pcall(fn)
+            local ok, err = pcall(fn)
+            if not ok then
+                require("ui/uimanager"):show(require("ui/widget/infomessage"):new{
+                    text = tostring(err), timeout = 4,
+                })
+            end
         end
     end
     local items = {}
@@ -64,7 +69,12 @@ local function patchTouchMenu()
         original(self, ...)
         if not (self.item_table and self.item_table._kogames) then return end
         local ok, shelf, pad = pcall(buildShelf, self)
-        if not ok then return end
+        if not ok then
+            local TextWidget = require("ui/widget/textwidget")
+            local Font = require("ui/font")
+            shelf = TextWidget:new{ text = tostring(shelf), face = Font:getFace("cfont", 16) }
+            pad = require("device").screen:scaleBySize(GAP)
+        end
         local VerticalGroup = require("ui/widget/verticalgroup")
         local VerticalSpan = require("ui/widget/verticalspan")
         local body = VerticalGroup:new{ align = "left",

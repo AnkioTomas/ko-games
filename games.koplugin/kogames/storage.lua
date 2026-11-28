@@ -30,6 +30,4 @@ function M.open()
     return store
 end
 
-function M._reset() store = nil end
-
 return M

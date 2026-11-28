@@ -24,6 +24,8 @@ function Registry.all()
             def.assets = ROOT .. "games/" .. name .. "/assets/"
             def.art = def.assets .. "icon.svg"
             out[#out + 1] = def
+        elseif not ok then
+            print("kogames: failed to load " .. name .. ": " .. tostring(def))
         end
     end
     return out

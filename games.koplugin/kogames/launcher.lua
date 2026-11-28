@@ -33,8 +33,7 @@ end
 
 --- 卡片列表用：置顶游戏优先，不够用注册表顺序补齐到 count 个。
 function M.picks(kind, count)
-    local ok, out = pcall(M.pinned, kind)
-    out = ok and out or {}
+    local out = M.pinned(kind)
     local seen = {}
     for _i, d in ipairs(out) do seen[d.id] = true end
     for _i, d in ipairs(require("kogames.registry").all()) do

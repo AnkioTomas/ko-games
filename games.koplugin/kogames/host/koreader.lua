@@ -23,12 +23,15 @@ function Host:showScreen(view)
 end
 
 function Host:closeScreen()
-    if self.widget then
-        local w = self.widget
-        self.widget = nil
-        w.on_close = nil
-        require("ui/uimanager"):close(w, "ui")
-    end
+    if not self.widget then return end
+    local w = self.widget
+    self.widget = nil
+    w._alive = false
+    -- 必须先跑 on_close（触发 ctx.on_closed → game.stop），再清掉；否则定时器游戏会在「已退出」后继续 tick/写档
+    local cb = w.on_close
+    w.on_close = nil
+    if cb then cb() end
+    require("ui/uimanager"):close(w, "ui")
 end
 
 function Host:schedule(seconds, fn)

@@ -548,6 +548,7 @@ end
 
 function GameScreen:init()
     local v = self.view
+    self._alive = true
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
     local k = kit()
@@ -567,10 +568,18 @@ function GameScreen:init()
     end
     if v.settings then
         right = { icon = "settings", text = "⚙", callback = function() self:showSettings() end }
-        if v.settings_now then UIManager:nextTick(function() self:showSettings(true) end) end
+        if v.settings_now then
+            UIManager:nextTick(function()
+                if self._alive then self:showSettings(true) end
+            end)
+        end
     elseif v.help then
         right = { icon = "help", text = "?", callback = function() self:showHelp() end }
-        if v.help_now then UIManager:nextTick(function() self:showHelp() end) end
+        if v.help_now then
+            UIManager:nextTick(function()
+                if self._alive then self:showHelp() end
+            end)
+        end
     end
     add(k.title(W - 2 * margin, v.title or "", left, right), k.title_h)
     add(VerticalSpan:new{ width = px(10) }, px(10))
@@ -740,6 +749,7 @@ function GameScreen:showHelp()
     local h = self.view.help
     if not h then return true end
     if self.view.on_pause then self.view.on_pause() end
+    if self.view.on_intro_done then self.view.on_intro_done() end
     local InfoMessage = require("ui/widget/infomessage")
     UIManager:show(InfoMessage:new{ text = (h.title or "") .. "\n\n" .. h.text, width = math.floor(Screen:getWidth() * 0.86) })
     return true
@@ -798,7 +808,11 @@ function GameScreen:showSettings(intro, paused)
         bottom[#bottom + 1] = { text = T("玩法"), callback = function() close() self:showHelp() end }
     end
     bottom[#bottom + 1] = { text = intro and T("开始") or T("关闭"), selected = intro,
-        callback = function() close() if intro and st.reset then st.reset() end end }
+        callback = function()
+            close()
+            -- 首次「开始」只确认引导：难度若在选项里已切，各自 callback 已开新局；有存档则继续，绝不无条件 reset
+            if intro and v.on_intro_done then v.on_intro_done() end
+        end }
     group[#group + 1] = buttonRow(k, bottom, inner)
     dialog = InputContainer:new{ dimen = Geom:new{ x = 0, y = 0, w = W, h = Screen:getHeight() } }
     dialog[1] = CenterContainer:new{ dimen = dialog.dimen,
@@ -852,6 +866,7 @@ end
 function GameScreen:onBackKG() return self:goBack() end
 
 function GameScreen:onClose()
+    self._alive = false
     UIManager:close(self, "ui") -- 整屏刷新，回到下层时不留残影
     if self.on_close then self.on_close() end
     return true

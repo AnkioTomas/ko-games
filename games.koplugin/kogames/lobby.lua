@@ -14,7 +14,6 @@ function Lobby.new(host)
 end
 
 function Lobby:show()
-    Lobby.current = self
     self:render()
     return self
 end
@@ -60,17 +59,11 @@ function Lobby:render()
         pager = { page = self.page, pages = pages,
             on_prev = function() self.page = self.page - 1 self:render() end,
             on_next = function() self.page = self.page + 1 self:render() end },
-        on_close = function() Lobby.current = nil end,
     })
 end
 
 function Lobby:play(def)
     Registry.launch(self.host, def, function() self:render() end)
-end
-
-function Lobby:close()
-    Lobby.current = nil
-    self.host:closeScreen()
 end
 
 return Lobby

@@ -29,14 +29,17 @@ local widget = {
     heightRange = function() return { height = rows() * ROW_H + (rows() - 1) * GAP } end,
     build = function(_ctx, w, h)
         -- 首页出现后稍等再查更新，不和首屏渲染抢网络
-        require("ui/uimanager"):scheduleIn(5, function() pcall(require("kogames.update").autoCheck) end)
+        require("ui/uimanager"):scheduleIn(5, function() require("kogames.update").autoCheck() end)
         local L = require("kogames.launcher")
         -- 置顶的游戏优先，不够用热门游戏补齐；最后一格固定是「更多」
         local picks = L.picks("moon", rows() * COLS - 1)
         local items = {}
         for i = 1, #picks do
             local def = picks[i]
-            items[#items + 1] = { title = def.title, icon = def.art, callback = function() pcall(L.play, "moon", def.id) end }
+            items[#items + 1] = { title = def.title, icon = def.art, callback = function()
+                local ok, err = pcall(L.play, "moon", def.id)
+                if not ok then require("kogames.host.moon").new():notify(tostring(err)) end
+            end }
         end
         items[#items + 1] = { title = _("更多"), icon = PLUGIN_DIR .. "/assets/more.svg", callback = openLobby }
         return require("kogames.ui.screen").shelf(items, w, h, COLS)
@@ -108,7 +111,10 @@ return {
         features = { setting = { entries = settingEntries }, panel = { actions = function()
             return { {
                 id = "play", scope = "desktop", title = _("游戏"), icon = "sports_esports",
-                run = function() pcall(openLobby) end,
+                run = function()
+                    local ok, err = pcall(openLobby)
+                    if not ok then require("kogames.host.moon").new():notify(tostring(err)) end
+                end,
             } }
         end } },
     },

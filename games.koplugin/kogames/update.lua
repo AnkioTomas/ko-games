@@ -338,12 +338,16 @@ end
 
 local autoChecked = false
 
--- 每个进程最多尝试一次，且距上次成功检查满 24 小时、已联网才发请求；只提示，不静默安装。
+-- 距上次成功检查满 24 小时、已联网才发请求；只提示，不静默安装。
+-- 进程旗只在真正发起检查后钉死；离线/未到期不钉，便于稍后联网再试。
 function Update.autoCheck()
     if autoChecked or not Update.autoEnabled() then return end
-    autoChecked = true
-    if os.time() - (settings().update_last_checked_at or 0) < CHECK_INTERVAL then return end
+    if os.time() - (settings().update_last_checked_at or 0) < CHECK_INTERVAL then
+        autoChecked = true
+        return
+    end
     if not require("ui/network/manager"):isConnected() then return end
+    autoChecked = true
     Update.check(function(release)
         if release and release.available then promptInstall(release) end
     end)

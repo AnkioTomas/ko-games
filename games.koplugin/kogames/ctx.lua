@@ -33,12 +33,12 @@ function Ctx:render(view)
         view.help = { title = self.def.title, text = self.def.help }
         local key = "help_seen_" .. self.id
         if not self.host:getSetting(key) then
-            self.host:setSetting(key, true)
-            help_pending = true -- 第一次进入自动弹出玩法
+            help_pending = true -- 第一次进入自动弹出玩法；确认后才写 help_seen
         end
         view.help_now = help_pending
+        view.on_intro_done = function() self.host:setSetting(key, true) end
     end
-    -- 有设置的游戏：首次进入弹出设置弹窗（含玩法），确认后开新局
+    -- 有设置的游戏：首次进入弹出设置弹窗（含玩法）；「开始」只关弹窗，不强制 reset（避免毁掉已恢复的存档）
     if view.settings and help_pending then
         view.help_now, view.settings_now = nil, true
     end
