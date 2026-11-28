@@ -32,13 +32,21 @@ function M.pinned(kind)
 end
 
 --- 卡片列表用：置顶游戏优先，不够用注册表顺序补齐到 count 个。
+--- 只 require 填满卡片所需的游戏，避免月读首页一刷就把全表塞进内存。
 function M.picks(kind, count)
+    local Registry = require("kogames.registry")
     local out = M.pinned(kind)
     local seen = {}
-    for _i, d in ipairs(out) do seen[d.id] = true end
-    for _i, d in ipairs(require("kogames.registry").all()) do
-        if #out >= count then break end
-        if not seen[d.id] then out[#out + 1] = d end
+    for _, d in ipairs(out) do seen[d.id] = true end
+    if #out < count then
+        for _, name in ipairs(Registry.LIST) do
+            if #out >= count then break end
+            local def = Registry.load(name)
+            if def and not seen[def.id] then
+                seen[def.id] = true
+                out[#out + 1] = def
+            end
+        end
     end
     while #out > count do out[#out] = nil end
     return out
