@@ -157,12 +157,20 @@ local function kit()
 end
 
 
--- SVG 素材：按 名称|边长 缓存渲染结果；渲染失败返回 nil，调用方退回文字
+-- SVG 素材：按 名称|边长 缓存渲染结果；渲染失败返回 nil，调用方退回文字。
+-- 关游戏界面时清掉：BlitBuffer 是原生像素，不玩时不该常驻。
 local ASSETS = (debug.getinfo(1, "S").source:match("^@(.*)/kogames/ui/screen%.lua$") or ".") .. "/assets/"
 local icon_cache = {}
 local function exists(path)
     local f = io.open(path, "rb")
     if f then f:close() return true end
+end
+
+local function clearIconCache()
+    for k, bb in pairs(icon_cache) do
+        if bb and type(bb) == "table" and bb.free then pcall(function() bb:free() end) end
+        icon_cache[k] = nil
+    end
 end
 
 -- 素材查找：绝对路径 > 游戏自己的 assets 目录 > 框架共用 assets
@@ -895,6 +903,7 @@ function GameScreen:onBackKG() return self:goBack() end
 function GameScreen:releaseTexts()
     if self.cv and self.cv.free then self.cv:free() end
     if self.board and self.board.free then self.board:free() end
+    clearIconCache()
 end
 
 -- UIManager:close 走这里；全屏重建换 widget 时也会，避免 TextWidget 原生资源挂到旧屏上
