@@ -18,7 +18,12 @@ local abs, floor = math.abs, math.floor
 
 local Core = {}
 Core.RED, Core.BLACK, Core.HUMAN, Core.AI = RED, BLACK, HUMAN, AI
-Core.LEVELS = { { name = T("简单"), depth = 1, time = 0.3, noise = 14 }, { name = T("普通"), depth = 4, time = 0.8, noise = 0 } }
+Core.LEVELS = {
+    { name = T("简单"), depth = 1, time = 0.3, noise = 14 },
+    { name = T("普通"), depth = 4, time = 0.8, noise = 0 },
+    { name = T("困难"), depth = 5, time = 1.5, noise = 0 },
+    { name = T("专家"), depth = 6, time = 2.5, noise = 0, moon = true },
+}
 
 local function rc(i) return floor((i - 1) / COLS) + 1, (i - 1) % COLS + 1 end
 local function idx(r, c) return (r - 1) * COLS + c end
@@ -319,18 +324,26 @@ function Core.aiMove(s, level, rng)
     return floor(best / 128), best % 128
 end
 
---- 玩家（红）走一步，随后 AI 应一步；返回是否成功
-function Core.humanMove(s, from, to, rng)
+function Core.playHuman(s, from, to)
     if s.turn ~= HUMAN or s.over then return false end
     local snap = { board = {}, turn = s.turn, last = s.last, quiet = s.quiet }
     for i = 1, N do snap.board[i] = s.board[i] end
     if not Core.play(s, from, to) then return false end
     s.history[#s.history + 1] = snap
     if #s.history > MAX_HISTORY then table.remove(s.history, 1) end
-    if not s.over and s.turn == AI then
-        local f, t = Core.aiMove(s, s.level, rng)
-        if f then Core.play(s, f, t) end
-    end
+    return true
+end
+
+function Core.replyAi(s, rng, from, to)
+    if s.over or s.turn ~= AI then return end
+    if not from then from, to = Core.aiMove(s, s.level, rng) end
+    if from then Core.play(s, from, to) end
+end
+
+--- 玩家（红）走一步，随后 AI 应一步；返回是否成功
+function Core.humanMove(s, from, to, rng)
+    if not Core.playHuman(s, from, to) then return false end
+    Core.replyAi(s, rng)
     return true
 end
 
@@ -346,31 +359,78 @@ local RED_CH = { [K] = "帅", [A] = "仕", [E] = "相", [H] = "马", [R] = "车"
 local BLACK_CH = { [K] = "将", [A] = "士", [E] = "象", [H] = "马", [R] = "车", [C] = "炮", [P] = "卒" }
 
 local M = { id = "xiangqi", title = T("中国象棋"), icon = "radio_button_unchecked", tier = "B", desc = T("人机对弈"),
-    help = T("你执红棋在下方先行，点按己方棋子，棋盘上的小圆圈提示可走的位置（带圆环的是可以吃掉的对方棋子），再点按目标位置走子。\n走法：帥/將只能在九宫内走一步，不能与对方将帅在同一列中间无子相对；仕/士在九宫内斜走；相/象走田字且不能过河、不能塞象眼；傌/馬走日，蹩马腿不能走；俥/車直走；炮/砲不吃子时直走，吃子需隔一个子；兵/卒过河前只能前进，过河后可左右。\n被将军时必须应将；把对方将死或无子可走即获胜。双方各 60 步（共 120 步）无人吃子判和。下错了可以点「悔棋」。"), core = Core }
+    help = T("你执红棋在下方先行，点按己方棋子，棋盘上的小圆圈提示可走的位置（带圆环的是可以吃掉的对方棋子），再点按目标位置走子。\n走法：帥/將只能在九宫内走一步，不能与对方将帅在同一列中间无子相对；仕/士在九宫内斜走；相/象走田字且不能过河、不能塞象眼；傌/馬走日，蹩马腿不能走；俥/車直走；炮/砲不吃子时直走，吃子需隔一个子；兵/卒过河前只能前进，过河后可左右。\n被将军时必须应将；把对方将死或无子可走即获胜。双方各 60 步（共 120 步）无人吃子判和。难度：简单 / 普通 / 困难 / 专家；专家档在月读已配置 AI 时会请云端再择一手。可悔棋。"), core = Core }
 
 function M.new(ctx)
     local self = {}
-    local s
-    local sel
+    local s, sel, thinking
+    local AiOpp = require("kogames.aiopp")
 
     local function persist() ctx:save({ state = s }) end
 
     local function afterMove(wasOver)
+        thinking = false
         if s.over and not wasOver and s.winner == HUMAN then
             ctx:record("wins", (ctx:best("wins") or 0) + 1)
         end
         persist()
+        self.render()
+    end
+
+    local function sq(i)
+        local r, c = rc(i)
+        return string.format("%d%d", r, c)
+    end
+
+    local function reply(wasOver)
+        local lv = Core.LEVELS[s.level] or Core.LEVELS[2]
+        local lf, lt = Core.aiMove(s, s.level, ctx.rng)
+        if not (lv.moon and AiOpp.available(ctx.host)) then
+            Core.replyAi(s, ctx.rng, lf, lt)
+            return afterMove(wasOver)
+        end
+        thinking = true
+        self.render()
+        local legal = Core.legalMoves(s.board, AI)
+        local lines = {}
+        for _, mv in ipairs(legal) do
+            lines[#lines + 1] = sq(floor(mv / 128)) .. "-" .. sq(mv % 128)
+        end
+        AiOpp.pick(ctx, {
+            system = "You are a xiangqi engine. Board rows 1-10 top to bottom (black at top), cols 1-9 left to right. Reply JSON only: {\"from\":\"34\",\"to\":\"35\"} using row-col digits from the legal list.",
+            user = "Legal moves: " .. table.concat(lines, " "),
+            timeout = 10,
+            fallback = { lf, lt },
+            parse = function(result)
+                local a, b = tostring(result.from or ""), tostring(result.to or "")
+                local fr, fc = tonumber(a:sub(1, 1)), tonumber(a:sub(2, 2))
+                local tr, tc = tonumber(b:sub(1, 1)), tonumber(b:sub(2, 2))
+                if not (fr and fc and tr and tc) then return nil end
+                local f, t = idx(fr, fc), idx(tr, tc)
+                for _, mv in ipairs(legal) do
+                    if floor(mv / 128) == f and mv % 128 == t then return { f, t } end
+                end
+            end,
+            on_done = function(move)
+                if s.over or s.turn ~= AI then thinking = false return end
+                if type(move) == "table" then Core.replyAi(s, ctx.rng, move[1], move[2])
+                else Core.replyAi(s, ctx.rng, lf, lt) end
+                afterMove(wasOver)
+            end,
+        })
     end
 
     local function tap(r, c)
-        if s.over or s.turn ~= HUMAN then return end
+        if s.over or s.turn ~= HUMAN or thinking then return end
         local i = idx(r, c)
         local p = s.board[i]
         if sel and sel.dest[i] then
             local wasOver = s.over
-            Core.humanMove(s, sel.from, i, ctx.rng)
+            if not Core.playHuman(s, sel.from, i) then return end
             sel = nil
-            afterMove(wasOver)
+            if s.over then return afterMove(wasOver) end
+            reply(wasOver)
+            return
         elseif p * HUMAN > 0 and not (sel and sel.from == i) then
             sel = { from = i, dest = Core.destinations(s.board, i) }
         else
@@ -381,7 +441,8 @@ function M.new(ctx)
 
     local function statusText()
         local line
-        if s.over then
+        if thinking then line = T("对手思考中…")
+        elseif s.over then
             line = s.winner == HUMAN and T("你赢了！") or s.winner == AI and T("对手获胜") or T("和棋")
         elseif Core.inCheck(s.board, HUMAN) then line = T("你被将军！")
         elseif Core.inCheck(s.board, AI) then line = T("将军！轮到你（红）")
@@ -392,7 +453,9 @@ function M.new(ctx)
     function self.render()
         local lvButtons = {}
         for i, lv in ipairs(Core.LEVELS) do
-            lvButtons[#lvButtons + 1] = { text = lv.name, selected = s.level == i, callback = function() sel = nil s = Core.fresh(i) persist() self.render() end }
+            lvButtons[#lvButtons + 1] = { text = lv.name, selected = s.level == i, callback = function()
+                thinking = false sel = nil s = Core.fresh(i) persist() self.render()
+            end }
         end
         ctx:render({
             title = T("中国象棋"),
@@ -422,11 +485,11 @@ function M.new(ctx)
                     return cell
                 end,
             },
-            settings = { groups = { { label = T("难度"), options = lvButtons } }, reset = function() sel = nil s = Core.fresh(s.level) persist() self.render() end },
+            settings = { groups = { { label = T("难度"), options = lvButtons } }, reset = function() thinking = false sel = nil s = Core.fresh(s.level) persist() self.render() end },
             buttons = {
                 {
-                    { menu = true, text = T("悔棋"), enabled = #s.history > 0, callback = function() sel = nil Core.undo(s) persist() self.render() end },
-                    { menu = true, text = T("新局"), callback = function() sel = nil s = Core.fresh(s.level) persist() self.render() end },
+                    { menu = true, text = T("悔棋"), enabled = #s.history > 0 and not thinking, callback = function() thinking = false sel = nil Core.undo(s) persist() self.render() end },
+                    { menu = true, text = T("新局"), callback = function() thinking = false sel = nil s = Core.fresh(s.level) persist() self.render() end },
                 },
             },
         })
@@ -435,6 +498,7 @@ function M.new(ctx)
     function self.start()
         local saved = ctx:load()
         s = saved and saved.state or Core.fresh()
+        if not Core.LEVELS[s.level or 0] then s.level = 1 end
         self.render()
     end
 

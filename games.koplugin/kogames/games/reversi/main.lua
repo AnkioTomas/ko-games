@@ -32,8 +32,15 @@ local function newBoard()
     return b
 end
 
-function Core.fresh()
-    return { board = newBoard(), turn = HUMAN, over = false, passed = nil, history = {} }
+Core.LEVELS = {
+    { name = T("简单"), depth = 2 },
+    { name = T("普通"), depth = 4 },
+    { name = T("困难"), depth = 6 },
+    { name = T("专家"), depth = 7 },
+}
+
+function Core.fresh(level)
+    return { board = newBoard(), turn = HUMAN, over = false, passed = nil, history = {}, level = level or 2 }
 end
 
 --- who 落在 idx 会翻转的棋子下标列表（空格才可能有）
@@ -178,7 +185,7 @@ function Core.undo(s)
     return true
 end
 
-local M = { id = "reversi", title = T("黑白棋"), icon = "radio_button_unchecked", tier = "A", desc = T("人机对弈"), help = T("你执黑先手，只能落在能夹住对方棋子的位置（棋盘上有小点提示）。被夹住的对方棋子会翻成你的颜色。\n无处可下时自动跳过；双方都无子可下时，棋子多的一方获胜。"), core = Core }
+local M = { id = "reversi", title = T("黑白棋"), icon = "radio_button_unchecked", tier = "A", desc = T("人机对弈"), help = T("你执黑先手，只能落在能夹住对方棋子的位置（棋盘上有小点提示）。被夹住的对方棋子会翻成你的颜色。\n无处可下时自动跳过；双方都无子可下时，棋子多的一方获胜。\n难度：简单 / 普通 / 困难 / 专家。"), core = Core }
 
 function M.new(ctx)
     local self = {}
@@ -188,7 +195,8 @@ function M.new(ctx)
 
     local function tap(r, c)
         local wasOver = s.over
-        if not Core.humanMove(s, (r - 1) * N + c) then return end
+        local lv = Core.LEVELS[s.level or 2] or Core.LEVELS[2]
+        if not Core.humanMove(s, (r - 1) * N + c, lv.depth) then return end
         if s.over and not wasOver and Core.winner(s) == HUMAN then
             ctx:record("wins", (ctx:best("wins") or 0) + 1)
         end
@@ -210,6 +218,12 @@ function M.new(ctx)
         if not s.over and s.turn == HUMAN then
             for _, i in ipairs(Core.legalMoves(s.board, HUMAN)) do legal[i] = true end
         end
+        local levels = {}
+        for i, lv in ipairs(Core.LEVELS) do
+            levels[#levels + 1] = { text = lv.name, selected = (s.level or 2) == i, callback = function()
+                s = Core.fresh(i) persist() self.render()
+            end }
+        end
         ctx:render({
             title = T("黑白棋"),
             status = status,
@@ -224,10 +238,11 @@ function M.new(ctx)
                     return {}
                 end,
             },
+            settings = { groups = { { label = T("难度"), options = levels } }, reset = function() s = Core.fresh(s.level) persist() self.render() end },
             buttons = {
                 {
                     { text = T("悔棋"), enabled = #s.history > 0, callback = function() Core.undo(s) persist() self.render() end },
-                    { text = T("新局"), callback = function() s = Core.fresh() persist() self.render() end },
+                    { text = T("新局"), callback = function() s = Core.fresh(s.level) persist() self.render() end },
                 },
             },
         })
@@ -236,6 +251,7 @@ function M.new(ctx)
     function self.start()
         local saved = ctx:load()
         s = saved and saved.state or Core.fresh()
+        if not Core.LEVELS[s.level or 0] then s.level = 2 end
         self.render()
     end
 

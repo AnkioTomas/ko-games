@@ -26,7 +26,14 @@ local function copy(b)
     return n
 end
 
-function Core.fresh()
+Core.LEVELS = {
+    { name = T("简单"), time = 0.2, depth = 3 },
+    { name = T("普通"), time = 0.45, depth = 8 },
+    { name = T("困难"), time = 1.0, depth = 12 },
+    { name = T("专家"), time = 1.8, depth = 14 },
+}
+
+function Core.fresh(level)
     local b = {}
     for r = 1, N do
         for c = 1, N do
@@ -37,7 +44,7 @@ function Core.fresh()
             b[ix(r, c)] = v
         end
     end
-    return { board = b, turn = HUMAN, over = false, result = nil, noprog = 0, history = {} }
+    return { board = b, turn = HUMAN, over = false, result = nil, noprog = 0, history = {}, level = level or 2 }
 end
 
 local function dirsFor(p)
@@ -233,13 +240,14 @@ local function snapshot(s)
 end
 
 --- 玩家走 mv，之后 AI 应对
-function Core.humanMove(s, mv, limit)
+function Core.humanMove(s, mv, limit, maxDepth)
     if s.over or s.turn ~= HUMAN then return false end
     s.history[#s.history + 1] = snapshot(s)
     if #s.history > MAX_HISTORY then table.remove(s.history, 1) end
     Core.play(s, mv)
     if not s.over and s.turn == AI then
-        local am = Core.aiMove(s, limit)
+        local lv = Core.LEVELS[s.level or 2] or Core.LEVELS[2]
+        local am = Core.aiMove(s, limit or lv.time, maxDepth or lv.depth)
         if am then Core.play(s, am) end
     end
     return true
@@ -264,7 +272,7 @@ end
 
 local ICON = { "ck_man_b", "ck_king_b", "ck_man_w", "ck_king_w" }
 
-local M = { id = "checkers", title = T("跳棋"), icon = "radio_button_unchecked", tier = "A", desc = T("人机对弈"), help = T("八路跳棋：你执黑棋在下方，先行。棋子只能沿深色格斜着走一步；走到最上面一行升为「王」，王可以前后斜走。\n如果能跳过对方的棋子（落点为空格）就必须跳，被跳过的棋子被吃掉，能连跳就要连跳。\n点一枚棋子，圆点提示它能去的地方，再点圆点走棋。吃光对方或让对方无路可走即获胜。"), core = Core }
+local M = { id = "checkers", title = T("跳棋"), icon = "radio_button_unchecked", tier = "A", desc = T("人机对弈"), help = T("八路跳棋：你执黑棋在下方，先行。棋子只能沿深色格斜着走一步；走到最上面一行升为「王」，王可以前后斜走。\n如果能跳过对方的棋子（落点为空格）就必须跳，被跳过的棋子被吃掉，能连跳就要连跳。\n点一枚棋子，圆点提示它能去的地方，再点圆点走棋。吃光对方或让对方无路可走即获胜。\n难度：简单 / 普通 / 困难 / 专家。"), core = Core }
 
 function M.new(ctx)
     local self = {}
@@ -317,6 +325,12 @@ function M.new(ctx)
                 if m.from == sel then dest[m.to] = true end
             end
         end
+        local levels = {}
+        for i, lv in ipairs(Core.LEVELS) do
+            levels[#levels + 1] = { text = lv.name, selected = (s.level or 2) == i, callback = function()
+                s = Core.fresh(i) sel, note = nil, nil persist() self.render()
+            end }
+        end
         ctx:render({
             title = T("跳棋"),
             status = status,
@@ -338,10 +352,11 @@ function M.new(ctx)
                     return cell
                 end,
             },
+            settings = { groups = { { label = T("难度"), options = levels } }, reset = function() s = Core.fresh(s.level) sel, note = nil, nil persist() self.render() end },
             buttons = {
                 {
                     { text = T("悔棋"), enabled = #s.history > 0, callback = function() Core.undo(s) sel, note = nil, nil persist() self.render() end },
-                    { text = T("新局"), callback = function() s = Core.fresh() sel, note = nil, nil persist() self.render() end },
+                    { text = T("新局"), callback = function() s = Core.fresh(s.level) sel, note = nil, nil persist() self.render() end },
                 },
             },
         })
@@ -350,6 +365,7 @@ function M.new(ctx)
     function self.start()
         local saved = ctx:load()
         s = saved and saved.state or Core.fresh()
+        if not Core.LEVELS[s.level or 0] then s.level = 2 end
         self.render()
     end
 

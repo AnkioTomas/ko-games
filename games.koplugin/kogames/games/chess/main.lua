@@ -341,24 +341,30 @@ local function search(pos, depth, alpha, beta, ply)
     return best
 end
 
---- AI（当前行棋方）选着：level 1 简单（浅搜 + 随机扰动），2 普通（迭代加深到 3 层，限时）
+-- 1 简单 / 2 普通 / 3 困难 / 4 专家（专家在月读已配 AI 时可异步再择一手）
+Core.LEVELS = {
+    { name = T("简单"), depth = 1, time = 0.3, noise = 60 },
+    { name = T("普通"), depth = 3, time = 0.8, noise = 0 },
+    { name = T("困难"), depth = 4, time = 1.5, noise = 0 },
+    { name = T("专家"), depth = 5, time = 2.5, noise = 0, moon = true },
+}
+
+--- AI（当前行棋方）选着；level 为 Core.LEVELS 下标
 function Core.aiMove(pos, level, rng, seconds)
     local moves = legalMoves(pos)
     if #moves == 0 then return nil end
-    level = level or 2
-    local maxDepth = level == 1 and 1 or 3
-    local noise = level == 1 and 60 or 0
-    deadline = os.clock() + (seconds or 0.8)
+    local lv = Core.LEVELS[level or 2] or Core.LEVELS[2]
+    deadline = os.clock() + (seconds or lv.time)
     aborted, nodes = false, 0
     ordered(pos, moves)
     local best = moves[1]
-    for depth = 1, maxDepth do
+    for depth = 1, lv.depth do
         local scored, alpha, top = {}, -math.huge, nil
         local done = true
         for _, m in ipairs(moves) do
             local v = -search(Core.make(pos, m), depth - 1, -math.huge, -alpha, 1)
             if aborted then done = false break end
-            if noise > 0 and rng then v = v + (rng:float() * 2 - 1) * noise end
+            if lv.noise > 0 and rng then v = v + (rng:float() * 2 - 1) * lv.noise end
             scored[#scored + 1] = { m = m, v = v }
             if v > alpha then alpha, top = v, #scored end
         end
@@ -401,8 +407,8 @@ local function snapshot(s)
     if #s.history > MAX_HISTORY then table.remove(s.history, 1) end
 end
 
---- 玩家（白）走 m，随后 AI 应一手；不合法返回 false
-function Core.humanMove(s, m, rng, seconds)
+--- 只走玩家一手；不合法返回 false。AI 由 replyAi / humanMove 负责。
+function Core.playHuman(s, m)
     if s.over or s.pos.turn ~= WHITE then return false end
     local ok
     for _, lm in ipairs(Core.movesFrom(s.pos, m.f)) do
@@ -414,14 +420,23 @@ function Core.humanMove(s, m, rng, seconds)
     s.pos = Core.make(s.pos, ok)
     s.last = { f = ok.f, t = ok.t }
     finish(s)
-    if not s.over then
-        local am = Core.aiMove(s.pos, s.level, rng, seconds)
-        if am then
-            s.pos = Core.make(s.pos, am)
-            s.last = { f = am.f, t = am.t }
-            finish(s)
-        end
+    return true
+end
+
+function Core.replyAi(s, rng, seconds, move)
+    if s.over or s.pos.turn ~= BLACK then return end
+    local am = move or Core.aiMove(s.pos, s.level, rng, seconds)
+    if am then
+        s.pos = Core.make(s.pos, am)
+        s.last = { f = am.f, t = am.t }
+        finish(s)
     end
+end
+
+--- 玩家（白）走 m，随后 AI 应一手；不合法返回 false
+function Core.humanMove(s, m, rng, seconds)
+    if not Core.playHuman(s, m) then return false end
+    Core.replyAi(s, rng, seconds)
     return true
 end
 
@@ -442,11 +457,12 @@ local function iconOf(v) return "chess_" .. (v > 0 and "w" or "b") .. LETTER[abs
 Core.iconOf = iconOf
 
 local M = { id = "chess", title = T("国际象棋"), icon = "extension", tier = "C", desc = T("人机对弈"),
-    help = T("你执白先行，点选己方棋子后，棋盘上的小点就是它能走的位置（被吃子的格子会变深）。\n兵走到底线可升变（选后/车/象/马）；支持王车易位与吃过路兵。\n王被将军时必须化解；无法化解即被将死，无棋可走但没被将军则为和棋。\n可在“简单 / 普通”间切换对手强度，并可悔棋。"), core = Core }
+    help = T("你执白先行，点选己方棋子后，棋盘上的小点就是它能走的位置（被吃子的格子会变深）。\n兵走到底线可升变（选后/车/象/马）；支持王车易位与吃过路兵。\n王被将军时必须化解；无法化解即被将死，无棋可走但没被将军则为和棋。\n可在简单 / 普通 / 困难 / 专家间切换对手强度；专家档在月读已配置 AI 时会请云端再择一手（失败回落本地）。可悔棋。"), core = Core }
 
 function M.new(ctx)
     local self = {}
-    local s, sel
+    local s, sel, thinking
+    local AiOpp = require("kogames.aiopp")
 
     local function persist() ctx:save({ state = s }) end
 
@@ -456,17 +472,61 @@ function M.new(ctx)
         end
     end
 
+    local function afterAi(wasOver)
+        thinking = false
+        conclude(wasOver)
+        persist()
+        self.render()
+    end
+
+    local function reply(wasOver)
+        local lv = Core.LEVELS[s.level] or Core.LEVELS[2]
+        local localMove = Core.aiMove(s.pos, s.level, ctx.rng)
+        if not (lv.moon and AiOpp.available(ctx.host)) then
+            Core.replyAi(s, ctx.rng, nil, localMove)
+            return afterAi(wasOver)
+        end
+        thinking = true
+        self.render()
+        local legal = Core.legalMoves(s.pos)
+        local lines = {}
+        for _, m in ipairs(legal) do
+            lines[#lines + 1] = name(m.f) .. name(m.t) .. (m.p and LETTER[m.p] or "")
+        end
+        AiOpp.pick(ctx, {
+            system = "You are a chess engine. Reply JSON only: {\"move\":\"e2e4\"} or with promotion {\"move\":\"e7e8q\"}. Pick one legal move from the list.",
+            user = "Legal moves: " .. table.concat(lines, " "),
+            timeout = 10,
+            fallback = localMove,
+            parse = function(result)
+                local u = tostring(result.move or ""):lower():gsub("%s", "")
+                if #u < 4 then return nil end
+                local f = (9 - tonumber(u:sub(2, 2))) * 8 + (u:byte(1) - 96)
+                local t = (9 - tonumber(u:sub(4, 4))) * 8 + (u:byte(3) - 96)
+                local promo = u:sub(5, 5)
+                local pmap = { q = Q, r = R, b = B, n = Nn }
+                for _, m in ipairs(legal) do
+                    if m.f == f and m.t == t and (not m.p or m.p == pmap[promo]) then return m end
+                end
+            end,
+            on_done = function(move)
+                if s.over or s.pos.turn ~= BLACK then thinking = false return end
+                Core.replyAi(s, ctx.rng, nil, move)
+                afterAi(wasOver)
+            end,
+        })
+    end
+
     local function play(m)
         local wasOver = s.over
-        if Core.humanMove(s, m, ctx.rng) then
-            sel = nil
-            conclude(wasOver)
-            persist()
-        end
+        if not Core.playHuman(s, m) then return end
+        sel = nil
+        if s.over then return afterAi(wasOver) end
+        reply(wasOver)
     end
 
     local function tap(r, c)
-        if s.over or s.pending then return end
+        if s.over or s.pending or thinking then return end
         local idx = (r - 1) * N + c
         if sel then
             local hits = {}
@@ -475,7 +535,7 @@ function M.new(ctx)
             end
             if #hits == 1 then
                 play(hits[1])
-                self.render()
+                if not thinking then self.render() end
                 return
             elseif #hits > 1 then
                 s.pending = { f = sel, t = idx }
@@ -492,7 +552,8 @@ function M.new(ctx)
     function self.render()
         local pos = s.pos
         local status
-        if s.over then
+        if thinking then status = T("对手思考中…")
+        elseif s.over then
             if s.result == "win" then status = T("将死！你赢了")
             elseif s.result == "loss" then status = T("你被将死了")
             elseif s.reason == "stalemate" then status = T("无棋可走，和棋")
@@ -506,7 +567,7 @@ function M.new(ctx)
         status = status .. (T("    累计获胜 %d 局")):format(ctx:best("wins") or 0)
 
         local dest = {}
-        if sel and not s.over then
+        if sel and not s.over and not thinking then
             for _, m in ipairs(Core.movesFrom(pos, sel)) do dest[m.t] = true end
         end
 
@@ -518,19 +579,21 @@ function M.new(ctx)
                 row[#row + 1] = { text = o[2], callback = function()
                     local pd = s.pending
                     play({ f = pd.f, t = pd.t, p = o[1] })
-                    self.render()
+                    if not thinking then self.render() end
                 end }
             end
             buttons[#buttons + 1] = row
         end
         buttons[#buttons + 1] = {
-            { menu = true, text = T("悔棋"), enabled = #s.history > 0, callback = function() Core.undo(s) sel = nil persist() self.render() end },
-            { menu = true, text = T("新局"), callback = function() s = Core.newState(s.level) sel = nil persist() self.render() end },
+            { menu = true, text = T("悔棋"), enabled = #s.history > 0 and not thinking, callback = function() Core.undo(s) sel = nil persist() self.render() end },
+            { menu = true, text = T("新局"), callback = function() thinking = false s = Core.newState(s.level) sel = nil persist() self.render() end },
         }
-        local levels = {
-            { text = T("简单"), selected = s.level == 1, callback = function() s = Core.newState(1) sel = nil persist() self.render() end },
-            { text = T("普通"), selected = s.level == 2, callback = function() s = Core.newState(2) sel = nil persist() self.render() end },
-        }
+        local levels = {}
+        for i, lv in ipairs(Core.LEVELS) do
+            levels[#levels + 1] = { text = lv.name, selected = s.level == i, callback = function()
+                thinking = false s = Core.newState(i) sel = nil persist() self.render()
+            end }
+        end
         ctx:render({
             title = T("国际象棋"),
             status = status,
@@ -550,7 +613,7 @@ function M.new(ctx)
                     return cell
                 end,
             },
-            settings = { groups = { { label = T("难度"), options = levels } }, reset = function() s = Core.newState(s.level) sel = nil persist() self.render() end },
+            settings = { groups = { { label = T("难度"), options = levels } }, reset = function() thinking = false s = Core.newState(s.level) sel = nil persist() self.render() end },
             buttons = buttons,
         })
     end
@@ -558,6 +621,7 @@ function M.new(ctx)
     function self.start()
         local saved = ctx:load()
         s = saved and saved.state or Core.newState()
+        if not Core.LEVELS[s.level or 0] then s.level = 2 end
         self.render()
     end
 

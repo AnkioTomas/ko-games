@@ -10,8 +10,15 @@ local WIN = 1000000
 
 local Core = {}
 
-function Core.fresh()
-    local s = { board = {}, moves = {}, winner = nil }
+Core.LEVELS = {
+    { name = T("简单"), depth = 3 },
+    { name = T("普通"), depth = 5 },
+    { name = T("困难"), depth = 7 },
+    { name = T("专家"), depth = 8 },
+}
+
+function Core.fresh(level)
+    local s = { board = {}, moves = {}, winner = nil, level = level or 2 }
     for i = 1, ROWS * COLS do s.board[i] = EMPTY end
     return s
 end
@@ -152,7 +159,7 @@ function Core.aiMove(s, depth)
     return bc
 end
 
-local M = { id = "connect4", title = T("四子棋"), icon = "radio_button_unchecked", tier = "A", desc = T("人机对弈"), help = T("你执黑先手。点按任意一列，棋子会落到该列最底部的空位。\n横、竖、斜任意方向先连成四子者获胜。\n下错了可以悔棋，会同时撤回你和对手的最近一步。"), core = Core }
+local M = { id = "connect4", title = T("四子棋"), icon = "radio_button_unchecked", tier = "A", desc = T("人机对弈"), help = T("你执黑先手。点按任意一列，棋子会落到该列最底部的空位。\n横、竖、斜任意方向先连成四子者获胜。\n难度：简单 / 普通 / 困难 / 专家（搜索更深）。可悔棋。"), core = Core }
 
 function M.new(ctx)
     local self = {}
@@ -164,7 +171,8 @@ function M.new(ctx)
         if s.winner then return end
         if not Core.drop(s, c, HUMAN) then return end
         if not s.winner then
-            local ac = Core.aiMove(s)
+            local lv = Core.LEVELS[s.level or 2] or Core.LEVELS[2]
+            local ac = Core.aiMove(s, lv.depth)
             if ac then Core.drop(s, ac, AI) end
         end
         if s.winner == HUMAN then
@@ -180,6 +188,12 @@ function M.new(ctx)
         elseif s.winner == AI then status = T("对手获胜")
         elseif s.winner == 0 then status = T("平局") end
         status = status .. (T("    第 %d 手    累计获胜 %d 局")):format(#s.moves, ctx:best("wins") or 0)
+        local levels = {}
+        for i, lv in ipairs(Core.LEVELS) do
+            levels[#levels + 1] = { text = lv.name, selected = (s.level or 2) == i, callback = function()
+                s = Core.fresh(i) persist() self.render()
+            end }
+        end
         ctx:render({
             title = T("四子棋"),
             status = status,
@@ -192,10 +206,11 @@ function M.new(ctx)
                     return { shape = "white" }
                 end,
             },
+            settings = { groups = { { label = T("难度"), options = levels } }, reset = function() s = Core.fresh(s.level) persist() self.render() end },
             buttons = {
                 {
                     { text = T("悔棋"), enabled = #s.moves > 0, callback = function() Core.undo(s) persist() self.render() end },
-                    { text = T("新局"), callback = function() s = Core.fresh() persist() self.render() end },
+                    { text = T("新局"), callback = function() s = Core.fresh(s.level) persist() self.render() end },
                 },
             },
         })
@@ -204,6 +219,7 @@ function M.new(ctx)
     function self.start()
         local saved = ctx:load()
         s = saved and saved.state or Core.fresh()
+        if not Core.LEVELS[s.level or 0] then s.level = 2 end
         self.render()
     end
 

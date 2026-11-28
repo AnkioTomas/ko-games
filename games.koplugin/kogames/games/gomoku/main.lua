@@ -7,8 +7,15 @@ local EMPTY, HUMAN, AI = 0, 1, 2
 
 local Core = {}
 
-function Core.fresh()
-    local s = { board = {}, moves = {}, winner = nil }
+Core.LEVELS = {
+    { name = T("简单"), noise = 80, moon = false },
+    { name = T("普通"), noise = 8, moon = false },
+    { name = T("困难"), noise = 0, moon = false },
+    { name = T("专家"), noise = 0, moon = true },
+}
+
+function Core.fresh(level)
+    local s = { board = {}, moves = {}, winner = nil, level = level or 2 }
     for i = 1, N * N do s.board[i] = EMPTY end
     return s
 end
@@ -67,16 +74,33 @@ end
 --- 选 AI 的落点：自己进攻分 + 堵对手分；开局走天元。返回 r, c。
 function Core.aiMove(s, rng)
     if #s.moves == 0 then return 8, 8 end
+    local lv = Core.LEVELS[s.level or 2] or Core.LEVELS[2]
     local best, br, bc = -1, nil, nil
     for r = 1, N do
         for c = 1, N do
             if at(s.board, r, c) == EMPTY and hasNeighbor(s.board, r, c) then
-                local v = cellScore(s.board, r, c, AI) * 1.1 + cellScore(s.board, r, c, HUMAN) + rng:float()
+                local v = cellScore(s.board, r, c, AI) * 1.1 + cellScore(s.board, r, c, HUMAN)
+                if lv.noise > 0 and rng then v = v + rng:float() * lv.noise end
                 if v > best then best, br, bc = v, r, c end
             end
         end
     end
     return br, bc
+end
+
+function Core.candidates(s, limit)
+    local list = {}
+    for r = 1, N do
+        for c = 1, N do
+            if at(s.board, r, c) == EMPTY and (#s.moves == 0 or hasNeighbor(s.board, r, c)) then
+                local v = cellScore(s.board, r, c, AI) * 1.1 + cellScore(s.board, r, c, HUMAN)
+                list[#list + 1] = { r = r, c = c, v = v }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.v > b.v end)
+    while #list > (limit or 12) do list[#list] = nil end
+    return list
 end
 
 function Core.place(s, r, c, who)
@@ -99,21 +123,17 @@ function Core.undo(s)
     s.winner = nil
 end
 
-local M = { id = "gomoku", title = T("五子棋"), icon = "radio_button_unchecked", art = "stone_black", tier = "A", desc = T("人机对弈"), help = T("你执黑先手，点按交叉点落子。横、竖、斜任意方向先连成五子者获胜。\n下错了可以点「悔棋」撤回一步。"), core = Core }
+local M = { id = "gomoku", title = T("五子棋"), icon = "radio_button_unchecked", art = "stone_black", tier = "A", desc = T("人机对弈"), help = T("你执黑先手，点按交叉点落子。横、竖、斜任意方向先连成五子者获胜。\n难度：简单 / 普通 / 困难 / 专家；专家档在月读已配置 AI 时会请云端在候选点里择一手。可悔棋。"), core = Core }
 
 function M.new(ctx)
     local self = {}
-    local s
+    local s, thinking
+    local AiOpp = require("kogames.aiopp")
 
     local function persist() ctx:save({ state = s }) end
 
-    local function tap(r, c)
-        if s.winner then return end
-        if not Core.place(s, r, c, HUMAN) then return end
-        if not s.winner then
-            local ar, ac = Core.aiMove(s, ctx.rng)
-            if ar then Core.place(s, ar, ac, AI) end
-        end
+    local function finishTap()
+        thinking = false
         if s.winner == HUMAN then
             ctx:record("wins", (ctx:best("wins") or 0) + 1)
         end
@@ -121,13 +141,57 @@ function M.new(ctx)
         self.render()
     end
 
+    local function reply()
+        local lv = Core.LEVELS[s.level or 2] or Core.LEVELS[2]
+        local ar, ac = Core.aiMove(s, ctx.rng)
+        if not (lv.moon and AiOpp.available(ctx.host)) then
+            if ar then Core.place(s, ar, ac, AI) end
+            return finishTap()
+        end
+        thinking = true
+        self.render()
+        local cands = Core.candidates(s, 12)
+        local lines = {}
+        for _, p in ipairs(cands) do lines[#lines + 1] = p.r .. "," .. p.c end
+        AiOpp.pick(ctx, {
+            system = "You are a gomoku engine on 15x15. Reply JSON only: {\"r\":8,\"c\":8} picking one candidate.",
+            user = "Candidates (r,c): " .. table.concat(lines, " "),
+            timeout = 8,
+            fallback = { ar, ac },
+            parse = function(result)
+                local r, c = tonumber(result.r), tonumber(result.c)
+                if not r or not c then return nil end
+                for _, p in ipairs(cands) do if p.r == r and p.c == c then return { r, c } end end
+            end,
+            on_done = function(move)
+                if s.winner then thinking = false return end
+                local r, c = move[1], move[2]
+                if r then Core.place(s, r, c, AI) end
+                finishTap()
+            end,
+        })
+    end
+
+    local function tap(r, c)
+        if s.winner or thinking then return end
+        if not Core.place(s, r, c, HUMAN) then return end
+        if s.winner then return finishTap() end
+        reply()
+    end
+
     function self.render()
         local last = s.moves[#s.moves]
-        local status = T("你执黑")
+        local status = thinking and T("对手思考中…") or T("你执黑")
         if s.winner == HUMAN then status = T("你赢了！")
         elseif s.winner == AI then status = T("对手获胜")
         elseif s.winner == 0 then status = T("平局") end
         status = status .. (T("    第 %d 手    累计获胜 %d 局")):format(#s.moves, ctx:best("wins") or 0)
+        local levels = {}
+        for i, lv in ipairs(Core.LEVELS) do
+            levels[#levels + 1] = { text = lv.name, selected = (s.level or 2) == i, callback = function()
+                thinking = false s = Core.fresh(i) persist() self.render()
+            end }
+        end
         ctx:render({
             title = T("五子棋"),
             status = status,
@@ -143,10 +207,11 @@ function M.new(ctx)
                     return cell
                 end,
             },
+            settings = { groups = { { label = T("难度"), options = levels } }, reset = function() thinking = false s = Core.fresh(s.level) persist() self.render() end },
             buttons = {
                 {
-                    { text = T("悔棋"), enabled = #s.moves > 0, callback = function() Core.undo(s) persist() self.render() end },
-                    { text = T("新局"), callback = function() s = Core.fresh() persist() self.render() end },
+                    { text = T("悔棋"), enabled = #s.moves > 0 and not thinking, callback = function() Core.undo(s) persist() self.render() end },
+                    { text = T("新局"), callback = function() thinking = false s = Core.fresh(s.level) persist() self.render() end },
                 },
             },
         })
@@ -155,6 +220,7 @@ function M.new(ctx)
     function self.start()
         local saved = ctx:load()
         s = saved and saved.state or Core.fresh()
+        if not Core.LEVELS[s.level or 0] then s.level = 2 end
         self.render()
     end
 

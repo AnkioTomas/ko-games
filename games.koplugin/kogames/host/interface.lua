@@ -7,6 +7,8 @@
   host:getSetting(key, default) / host:setSetting(key, value)
   host:notify(text)
   host:now() -> 秒
+  可选 host:ai() -> nil | { json = fun(messages, cb(table|nil, err)) }
+    （月读已配置 AI 时提供；纯 KOReader 无此方法）
 --]]
 local Interface = {}
 

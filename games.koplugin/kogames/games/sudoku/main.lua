@@ -6,6 +6,7 @@ local LEVELS = {
     { name = "简单", clues = 40 },
     { name = "普通", clues = 32 },
     { name = "困难", clues = 26 },
+    { name = "专家", clues = 22 },
 }
 
 local Core = {}

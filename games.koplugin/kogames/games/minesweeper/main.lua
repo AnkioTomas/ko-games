@@ -6,6 +6,7 @@ local LEVELS = {
     { name = "初级", rows = 9, cols = 9, mines = 10 },
     { name = "中级", rows = 12, cols = 12, mines = 24 },
     { name = "高级", rows = 16, cols = 16, mines = 40 },
+    { name = "专家", rows = 18, cols = 18, mines = 70 },
 }
 
 local Core = {}
