@@ -74,29 +74,47 @@ local function settingEntries(desktop)
         page = {
             title = string.format("%s - Games（%s）", _("游戏"), Update.version()),
             sections = function()
-                return { { title = _("更新"), rows = {
-                    function(iw)
-                        local on = Update.autoEnabled()
-                        return Row.widget({
-                            width = iw, chevron = false, kind = "toggle", icon = "update",
-                            title = _("自动检查更新"),
-                            subtitle = _("每天最多一次，有新版本时提示"),
-                            status = on and _("开") or _("关"), status_on = on,
-                            callback = function()
-                                Update.setAuto(not on)
-                                desktop:updateView()
-                            end,
-                        })
-                    end,
-                    function(iw)
-                        return Row.widget({
-                            width = iw, chevron = false, kind = "action", icon = "system_update",
-                            title = _("检查更新"),
-                            status = Update.version(), status_on = true,
-                            callback = function() Update.manualCheck() end,
-                        })
-                    end,
-                } } }
+                return {
+                    { title = _("显示"), rows = {
+                        function(iw)
+                            local K = require("kogames.komenu")
+                            local on = K.enabled()
+                            return Row.widget({
+                                width = iw, chevron = false, kind = "toggle", icon = "menu",
+                                title = _("在顶部菜单显示"),
+                                subtitle = _("KOReader 顶部菜单里的「游戏」页签"),
+                                status = on and _("开") or _("关"), status_on = on,
+                                callback = function()
+                                    K.setEnabled(not on)
+                                    desktop:updateView()
+                                end,
+                            })
+                        end,
+                    } },
+                    { title = _("更新"), rows = {
+                        function(iw)
+                            local on = Update.autoEnabled()
+                            return Row.widget({
+                                width = iw, chevron = false, kind = "toggle", icon = "update",
+                                title = _("自动检查更新"),
+                                subtitle = _("每天最多一次，有新版本时提示"),
+                                status = on and _("开") or _("关"), status_on = on,
+                                callback = function()
+                                    Update.setAuto(not on)
+                                    desktop:updateView()
+                                end,
+                            })
+                        end,
+                        function(iw)
+                            return Row.widget({
+                                width = iw, chevron = false, kind = "action", icon = "system_update",
+                                title = _("检查更新"),
+                                status = Update.version(), status_on = true,
+                                callback = function() Update.manualCheck() end,
+                            })
+                        end,
+                    } },
+                }
             end,
         },
     } }

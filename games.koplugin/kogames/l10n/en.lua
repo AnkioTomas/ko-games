@@ -163,6 +163,9 @@ return {
     ["更多"] = "More",
     ["%d 行"] = "%d row(s)",
 
+    ["显示"] = "Display",
+    ["在顶部菜单显示"] = "Show in top menu",
+    ["KOReader 顶部菜单里的「游戏」页签"] = "The Games tab in KOReader's top menu",
     ["更新"] = "Updates",
     ["自动检查更新"] = "Auto check for updates",
     ["每天最多一次，有新版本时提示"] = "At most once a day, prompts on new versions",
