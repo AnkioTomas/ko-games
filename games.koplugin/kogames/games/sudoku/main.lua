@@ -6,7 +6,8 @@ local LEVELS = {
     { name = "简单", clues = 40 },
     { name = "普通", clues = 32 },
     { name = "困难", clues = 26 },
-    { name = "专家", clues = 22 },
+    { name = "专家", clues = 22, tries = 3 },
+    { name = "地狱", clues = 17, tries = 6 },
 }
 
 local Core = {}
@@ -59,7 +60,56 @@ function Core.countSolutions(puzzle, limit)
     return count(g, limit or 2)
 end
 
-function Core.generate(clues, rng)
+-- 只用「唯一候选 / 隐性唯一」推理能填完多少空格；剩下的格子必须靠更深的推理或试填，越多越难
+local function stuckAfterSingles(puzzle)
+    local g = {}
+    for i = 1, 81 do g[i] = puzzle[i] end
+    local peers = {}
+    for idx = 1, 81 do
+        local r, c = math.floor((idx - 1) / 9), (idx - 1) % 9
+        peers[idx] = { { }, { }, { } }
+        for i = 0, 8 do
+            peers[idx][1][i + 1] = r * 9 + i + 1
+            peers[idx][2][i + 1] = i * 9 + c + 1
+        end
+        local br, bc = r - r % 3, c - c % 3
+        for k = 0, 8 do peers[idx][3][k + 1] = (br + math.floor(k / 3)) * 9 + bc + k % 3 + 1 end
+    end
+    local progress = true
+    while progress do
+        progress = false
+        for idx = 1, 81 do
+            if g[idx] == 0 then
+                local used, n, last = usedAt(g, idx), 0, 0
+                for v = 1, 9 do if not used[v] then n = n + 1 last = v end end
+                if n == 1 then g[idx] = last progress = true end
+            end
+        end
+        for idx = 1, 81 do
+            if g[idx] == 0 then
+                local used = usedAt(g, idx)
+                for v = 1, 9 do
+                    if not used[v] then
+                        for u = 1, 3 do
+                            local only = true
+                            for _, o in ipairs(peers[idx][u]) do
+                                if o ~= idx and g[o] == 0 and not usedAt(g, o)[v] then only = false break end
+                            end
+                            if only then g[idx] = v progress = true break end
+                        end
+                        if g[idx] ~= 0 then break end
+                    end
+                end
+            end
+        end
+    end
+    local left = 0
+    for i = 1, 81 do if g[i] == 0 then left = left + 1 end end
+    return left
+end
+Core.stuckAfterSingles = stuckAfterSingles
+
+local function dig(clues, rng)
     local sol = {}
     for i = 1, 81 do sol[i] = 0 end
     -- 随机终盘：求一个解并保留
@@ -92,8 +142,20 @@ function Core.generate(clues, rng)
     return puzzle, sol
 end
 
+--- tries>1 时多出几道题，取单步推理后剩下空格最多（最难）的一道
+function Core.generate(clues, rng, tries)
+    local best, best_sol, best_stuck = dig(clues, rng)
+    best_stuck = stuckAfterSingles(best)
+    for _ = 2, tries or 1 do
+        local p, sol = dig(clues, rng)
+        local stuck = stuckAfterSingles(p)
+        if stuck > best_stuck then best, best_sol, best_stuck = p, sol, stuck end
+    end
+    return best, best_sol
+end
+
 function Core.fresh(level, rng)
-    local puzzle, sol = Core.generate(level.clues, rng)
+    local puzzle, sol = Core.generate(level.clues, rng, level.tries)
     local user = {}
     for i = 1, 81 do user[i] = puzzle[i] end
     return { level = level.name, puzzle = puzzle, solution = sol, user = user, sel = nil, hints = 0 }

@@ -41,6 +41,7 @@ return {
     ["普通"] = "Normal",
     ["困难"] = "Hard",
     ["专家"] = "Expert",
+    ["地狱"] = "Hell",
     ["对手思考中…"] = "Opponent is thinking…",
     ["%s    提示 %d 次"] = "%s    Hints used %d",
     ["    完成！"] = "    Solved!",

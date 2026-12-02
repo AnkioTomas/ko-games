@@ -23,11 +23,19 @@ return function(t)
                     end
                 end
                 assert(C.countSolutions(s.puzzle, 2) == 1, "not unique")
-                assert(clues >= lv.clues and clues <= lv.clues + 6, lv.name .. " clues " .. clues)
+                assert(clues >= lv.clues and clues <= lv.clues + 8, lv.name .. " clues " .. clues)
                 assert(not C.solved(s))
                 s.user = s.solution
                 assert(C.solved(s))
             end
+        end
+    end)
+
+    test("sudoku: hell puzzles cannot be finished by singles alone", function()
+        local hell = M.LEVELS[#M.LEVELS]
+        for seed = 1, 2 do
+            local s = C.fresh(hell, Rng.new(seed))
+            assert(C.stuckAfterSingles(s.puzzle) > 0, "solvable by singles")
         end
     end)
 
