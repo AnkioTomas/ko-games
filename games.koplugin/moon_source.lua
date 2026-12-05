@@ -128,7 +128,7 @@ return {
         home_widgets = { widget },
         features = { setting = { entries = settingEntries }, panel = { actions = function()
             return { {
-                id = "play", scope = "desktop", title = _("游戏"), icon = "sports_esports",
+                id = "play", scope = "desktop", title = _("游戏"), category = _("游戏"), hint = _("打开游戏大厅"), icon = "sports_esports",
                 run = function()
                     local ok, err = pcall(openLobby)
                     if not ok then require("kogames.host.moon").new():notify(tostring(err)) end
